@@ -89,7 +89,8 @@ impl<M: Model, S: Selection, R: Random> ModelMcts<M, S, R> {
                 } else {
                     choose_interior(tree, index, gumbel, &mut q)
                 };
-                child.expect("an expanded node has an action")
+                child
+                    .expect("the root has legal actions, and selection reaches expanded nodes only")
             });
             self.expand_leaf(model, leaf);
         }

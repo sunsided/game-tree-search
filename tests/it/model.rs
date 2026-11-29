@@ -374,33 +374,33 @@ fn batches_of_one_search_like_single_calls() {
 }
 
 /// A model that records the size of every batch it answers.
-struct Recording {
+struct Recording<M> {
     /// The model that answers.
-    inner: Exact,
+    inner: M,
     /// The number of steps of each batch, in order.
     batches: Vec<usize>,
 }
 
-impl Model for Recording {
-    type Observation = (u64, u32);
-    type State = (u64, u32);
+impl<M: Model> Model for Recording<M> {
+    type Observation = M::Observation;
+    type State = M::State;
 
     fn actions(&self) -> usize {
         self.inner.actions()
     }
 
-    fn represent(&mut self, observation: &(u64, u32)) -> ((u64, u32), Prediction) {
+    fn represent(&mut self, observation: &M::Observation) -> (M::State, Prediction) {
         self.inner.represent(observation)
     }
 
-    fn dynamics(&mut self, state: &(u64, u32), action: usize) -> ((u64, u32), Step, Prediction) {
+    fn dynamics(&mut self, state: &M::State, action: usize) -> (M::State, Step, Prediction) {
         self.inner.dynamics(state, action)
     }
 
     fn dynamics_batch(
         &mut self,
-        steps: &[(&(u64, u32), usize)],
-        out: &mut Vec<((u64, u32), Step, Prediction)>,
+        steps: &[(&M::State, usize)],
+        out: &mut Vec<(M::State, Step, Prediction)>,
     ) {
         self.batches.push(steps.len());
         out.extend(
@@ -428,6 +428,23 @@ fn batches_run_the_budget_exactly() {
     assert_eq!(model.batches.iter().sum::<usize>(), 203);
     assert!(model.batches.iter().all(|&size| (1..=8).contains(&size)));
     assert!(model.batches.iter().any(|&size| size > 1));
+}
+
+/// Virtual loss steers the simulations of one batch away from leaves already waiting:
+/// with uniform priors, the first batch of three takes all three root actions, for either
+/// side.
+#[test]
+fn waiting_leaves_lose_for_their_chooser() {
+    for side in [Side::Max, Side::Min] {
+        let mut model = Recording {
+            inner: Flat(side),
+            batches: Vec::new(),
+        };
+        let result =
+            ModelMcts::new().search_batched(&mut model, &(), &[0, 1, 2], 3, simulations(3));
+        assert_eq!(model.batches, [3], "{side:?}");
+        assert_eq!(counts(&result.root), [1, 1, 1], "{side:?}");
+    }
 }
 
 /// A chain has one leaf to expand at a time, so every batch ends at the first waiting leaf,
