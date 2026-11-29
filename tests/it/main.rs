@@ -13,6 +13,7 @@ mod incremental;
 mod lazy_smp;
 mod many;
 mod mcts;
+mod model;
 mod parallel;
 mod properties;
 mod quiescence;

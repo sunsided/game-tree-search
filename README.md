@@ -43,6 +43,8 @@ deals consistent with what a player has seen, and tells which cards are certain 
 - Monte Carlo tree search with UCT or PUCT, batched leaf evaluation, tree reuse, and
   Gumbel root selection (sequential halving, as in Gumbel MuZero) for strong moves from few
   simulations, with self-play training targets
+- Monte Carlo tree search over a learned model, as MuZero plans: `ModelMcts` searches a
+  `Model`'s hidden states, rewards and discounts instead of the game's rules
 
 Single-agent search, including iterative deepening (IDDFS, IDA*), lives in [heuristic-search](https://github.com/sunsided/heuristic-search).
 

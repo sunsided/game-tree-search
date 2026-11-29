@@ -3,6 +3,7 @@
 
 mod batch;
 mod gumbel;
+mod model;
 #[cfg(feature = "parallel")]
 mod parallel;
 mod policy;
@@ -17,9 +18,10 @@ use alloc::vec::Vec;
 use search_core::Budget;
 
 pub use gumbel::Gumbel;
+pub use model::{Model, ModelMcts, Prediction, Step};
 pub use policy::{
-    BatchEvaluator, BatchLeaf, Evaluation, Evaluator, NodeStats, Puct, Rollout, Selection,
-    StaticValue, Uct, Unbatched,
+    BatchEvaluator, BatchLeaf, Evaluation, Evaluator, MuZeroPuct, NodeStats, Puct, Rollout,
+    Selection, StaticValue, Uct, Unbatched,
 };
 #[cfg(feature = "rand_core")]
 pub use random::RandCore;
@@ -61,12 +63,14 @@ pub struct MoveStats<M> {
     pub mv: M,
     /// Simulations that started with the move.
     pub visits: u32,
-    /// The sum of [`Side::Max`](crate::Side::Max)'s rewards over those simulations.
+    /// The sum of [`Side::Max`](crate::Side::Max)'s rewards over those simulations. For
+    /// [`ModelMcts`], the sum of their Q-values on the model's scale.
     pub value: f64,
 }
 
 impl<M> MoveStats<M> {
-    /// [`Side::Max`](crate::Side::Max)'s mean reward after the move; `0.5` if unvisited.
+    /// [`Side::Max`](crate::Side::Max)'s mean reward after the move, or for [`ModelMcts`]
+    /// its mean Q-value; `0.5` if unvisited, the even prospect of a reward in `[0, 1]`.
     #[must_use]
     pub fn mean(&self) -> f64 {
         if self.visits == 0 {
@@ -99,7 +103,8 @@ pub struct MctsResult<M> {
     pub pv: Vec<M>,
     /// [`Side::Max`](crate::Side::Max)'s mean reward at the root over all its simulations, in
     /// `[0, 1]`; `0.5` before the first. The search's value of the position, as a self-play
-    /// training target.
+    /// training target. For [`ModelMcts`], the root's mean value on the model's scale, and
+    /// its own prediction before the first simulation.
     pub value: f64,
     /// The improved policy over [`MctsResult::root`] that
     /// [`Mcts::search_gumbel`] computes, in move order and summing to one: the training
