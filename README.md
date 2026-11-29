@@ -45,7 +45,8 @@ deals consistent with what a player has seen, and tells which cards are certain 
   simulations, with self-play training targets
 - Monte Carlo tree search over a learned model, as MuZero plans: `ModelMcts` searches a
   `Model`'s hidden states, rewards and discounts instead of the game's rules, with PUCT or
-  Gumbel root selection and batched model calls
+  Gumbel root selection and batched model calls; `AfterstateMcts` adds chance outcomes, as
+  Stochastic MuZero plans
 
 Single-agent search, including iterative deepening (IDDFS, IDA*), lives in [heuristic-search](https://github.com/sunsided/heuristic-search).
 

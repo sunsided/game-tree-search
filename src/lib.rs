@@ -9,7 +9,8 @@
 //! - Alpha-beta pruning with move ordering, principal variation search (PVS/NegaScout) and MTD(f)
 //! - Iterative deepening with transposition tables, aspiration windows and quiescence search
 //! - Expectimax for games with chance nodes
-//! - Monte Carlo tree search with UCT, and over a learned model as in `MuZero`
+//! - Monte Carlo tree search with UCT, and over a learned model as in `MuZero` and
+//!   Stochastic `MuZero`
 //!
 //! ## Usage
 //!
@@ -43,7 +44,9 @@
 //! play. [`MuZeroPuct`] chooses among the children on Q-values normalised per node;
 //! [`ModelMcts::search_gumbel`] chooses the root action by Gumbel halving instead, and
 //! [`ModelMcts::search_batched`] hands new leaves to [`Model::dynamics_batch`] several at a
-//! time.
+//! time. [`AfterstateMcts`] plans with an [`AfterstateModel`], as Stochastic `MuZero`
+//! does: each action leads to an afterstate, and a chance outcome, drawn by its
+//! [`ChancePrediction`], to the next state.
 //!
 //! [`Game::noisy_moves`] turns on quiescence search: past the horizon, every search goes on
 //! through moves such as captures until the position is quiet.
@@ -96,9 +99,10 @@ pub use lazy_smp::{deepen_shared, deepen_shared_with};
 #[cfg(feature = "rand_core")]
 pub use mcts::RandCore;
 pub use mcts::{
-    BatchEvaluator, BatchLeaf, Evaluation, Evaluator, Gumbel, Mcts, MctsResult, Model, ModelMcts,
-    MoveStats, MuZeroPuct, NodeStats, Prediction, Puct, Random, Rewarded, Rollout, RootNoise,
-    Selection, SplitMix64, StaticValue, Step, TreeStats, Uct, Unbatched,
+    AfterstateMcts, AfterstateModel, BatchEvaluator, BatchLeaf, ChancePrediction, Evaluation,
+    Evaluator, Gumbel, Mcts, MctsResult, Model, ModelMcts, MoveStats, MuZeroPuct, NodeStats,
+    Prediction, Puct, Random, Rewarded, Rollout, RootNoise, Selection, SplitMix64, StaticValue,
+    Step, TreeStats, Uct, Unbatched,
 };
 pub use minimax::minimax;
 pub use mtdf::mtdf;

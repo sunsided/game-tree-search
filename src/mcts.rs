@@ -18,7 +18,9 @@ use alloc::vec::Vec;
 use search_core::Budget;
 
 pub use gumbel::Gumbel;
-pub use model::{Model, ModelMcts, Prediction, Step};
+pub use model::{
+    AfterstateMcts, AfterstateModel, ChancePrediction, Model, ModelMcts, Prediction, Step,
+};
 pub use policy::{
     BatchEvaluator, BatchLeaf, Evaluation, Evaluator, MuZeroPuct, NodeStats, Puct, Rollout,
     Selection, StaticValue, Uct, Unbatched,
