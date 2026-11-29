@@ -2,6 +2,7 @@
 //! search plans with a model's hidden states, rewards and predictions instead of a game's
 //! rules.
 
+mod afterstate;
 mod batch;
 mod gumbel;
 mod tree;
@@ -15,6 +16,7 @@ use super::policy::{MuZeroPuct, Selection};
 use super::random::{Random, SplitMix64};
 use super::{MctsResult, RootNoise, TreeStats};
 use crate::Side;
+pub use afterstate::{AfterstateMcts, AfterstateModel, ChancePrediction};
 use tree::{Scale, Tree};
 
 /// A learned model to plan with: a representation function for the root, and dynamics

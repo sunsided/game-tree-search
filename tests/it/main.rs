@@ -1,5 +1,6 @@
 //! Integration tests: sample games and the cross-checks between the searches.
 
+mod afterstate;
 mod agreement;
 mod algorithms;
 mod alpha_beta;

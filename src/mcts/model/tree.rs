@@ -294,6 +294,31 @@ impl<H> Tree<H> {
         best.expect("an expanded node has an action").0
     }
 
+    /// The child of the expanded chance node `index` to descend into: the outcome most
+    /// behind its probability, the highest `prior / (visits + 1)` (mctx's chance selection),
+    /// ties going to the earliest.
+    pub(super) fn choose_chance(&self, index: usize) -> usize {
+        let behind = |child: usize| {
+            let stats = &self.nodes[child].stats;
+            stats.prior / (f64::from(stats.visits.saturating_add(self.nodes[child].pending)) + 1.0)
+        };
+        let children = self.children(index);
+        let best = children.reduce(|best, next| {
+            if behind(next) > behind(best) {
+                next
+            } else {
+                best
+            }
+        });
+
+        best.expect("an expanded chance node has an outcome")
+    }
+
+    /// The hidden state of `index`; `None` until expanded.
+    pub(super) fn hidden(&self, index: usize) -> Option<&H> {
+        self.nodes[index].hidden.as_ref()
+    }
+
     /// The low and high values that `scale` maps to `0` and `1` among `index`'s children.
     fn range(&self, index: usize, scale: Scale) -> (f64, f64) {
         let Scale::Bounds(low, high) = scale else {

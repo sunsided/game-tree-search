@@ -3,8 +3,9 @@
 Design note for [#52](https://github.com/sunsided/game-tree-search/issues/52): how the
 crate's Monte Carlo tree search plans with a learned model, as MuZero and Stochastic MuZero
 do, instead of the game's own rules. [`ModelMcts`](../../src/mcts/model.rs) builds the
-MuZero part, with PUCT, Gumbel root selection and batched model calls; the sections below
-give its shape and what follows it.
+MuZero part, with PUCT, Gumbel root selection and batched model calls, and
+[`AfterstateMcts`](../../src/mcts/model/afterstate.rs) the Stochastic MuZero part. The
+sections below give their shape.
 
 The reference is DeepMind's mctx (Apache-2.0, © 2021 DeepMind Technologies Limited), whose
 `muzero_policy`, `gumbel_muzero_policy` and `stochastic_muzero_policy` implement the three
@@ -155,10 +156,24 @@ from the root. It reuses:
 ## Stochastic MuZero
 
 The crate already has chance nodes for exact games (`Stochastic`, `expectimax`).
-Stochastic MuZero would add a second, afterstate level to `ModelMcts`: decision nodes
-select actions as above, and chance nodes choose an outcome by its `chance_logits`. This
-note does not settle how mctx's chance nodes choose an outcome, since that code was not
-read for it. Building this would start there.
+[`AfterstateMcts`](../../src/mcts/model/afterstate.rs) brings them to learned models with
+an `AfterstateModel`: `afterstate(state, action)` gives an afterstate with a
+`ChancePrediction` (a probability per outcome and a value), and `chance(afterstate,
+outcome)` gives the next state with its `Step` and `Prediction`. Its tree alternates the
+two kinds of nodes, on the same arena as `ModelMcts`, as in mctx's
+`stochastic_muzero_policy`:
+
+- The transition into an afterstate earns 0 with a discount of 1; the chance step carries
+  the reward and the discount.
+- A state chooses its action by the selection rule on normalised Q-values.
+- An afterstate takes the outcome most behind its probability, mctx's
+  `argmax(softmax(chance_logits) / (visits + 1))`, ties going to the earliest. There is no
+  sampling and no Q-value at chance nodes, so the visits follow the probabilities closely.
+- The search uses PUCT only. mctx has no Gumbel or batched variant of this policy.
+- `pv` alternates actions and outcomes.
+
+An exact model of a two-round betting game, Max and Min betting in turn, finds the bet that
+expectimax finds, with a Q-value near the expectimax value.
 
 ## Out of scope
 
@@ -173,7 +188,7 @@ read for it. Building this would start there.
 2. Gumbel root selection and batched dynamics on the same tree. The Gumbel helpers read
    either tree through one internal trait; on an exact model, `search_gumbel` matches
    `Mcts::search_gumbel`.
-3. Stochastic MuZero's afterstates and chance nodes.
+3. Stochastic MuZero's afterstates and chance nodes in `AfterstateMcts`.
 
 ## Decisions
 
