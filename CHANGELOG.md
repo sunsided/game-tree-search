@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5](https://github.com/sunsided/game-tree-search/compare/v0.2.4...v0.2.5) - 2026-11-29
+
+### Changed
+
+- Pin the direction of virtual loss in batched model search
+- Assert what the ModelMcts example guarantees
+- Plan with chance outcomes over afterstates
+- Let ModelMcts search by Gumbel halving and in batches
+- Plan with a learned model in ModelMcts
+- Update dependencies and pinned actions
+
 ## [0.2.4](https://github.com/sunsided/game-tree-search/compare/v0.2.3...v0.2.4) - 2026-11-23
 
 ### Added
