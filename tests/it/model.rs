@@ -3,7 +3,7 @@
 //! root actions follow the legal ones.
 
 use game_tree_search::{
-    Evaluation, Evaluator, Game, Mcts, MctsResult, Model, ModelMcts, MoveStats, MuZeroPuct,
+    Evaluation, Evaluator, Game, Gumbel, Mcts, MctsResult, Model, ModelMcts, MoveStats, MuZeroPuct,
     Prediction, Random, Rewarded, RootNoise, Side, Step, TreeStats,
 };
 
@@ -167,6 +167,11 @@ fn tally<M>(root: &[MoveStats<M>]) -> Vec<(u32, f64)> {
     root.iter().map(|m| (m.visits, m.value)).collect()
 }
 
+/// The visits of each root move, in order.
+fn counts<M>(root: &[MoveStats<M>]) -> Vec<u32> {
+    root.iter().map(|m| m.visits).collect()
+}
+
 /// A one-action chain whose `n`-th step earns `n`, discounted by `0.9`, with a predicted
 /// value of `0` everywhere.
 struct Chain;
@@ -308,6 +313,163 @@ fn duplicate_actions_panic() {
 #[should_panic(expected = "low < high")]
 fn empty_bounds_panic() {
     let _ = ModelMcts::<Exact>::new().with_value_bounds(1.0, 1.0);
+}
+
+/// A Gumbel search over an exact model takes the same root visits and action as the
+/// game's own Gumbel search, and its improved policy agrees up to rounding: the model's
+/// Q-values for Min are negated where the game's are one minus, which the rescaling evens
+/// out.
+#[test]
+fn an_exact_model_halves_like_the_game() {
+    for seed in 0..20 {
+        let game = Uniform { depth: 4 };
+        let root = (seed, 0);
+        let expected =
+            Mcts::new()
+                .with_evaluator(Hinted)
+                .search_gumbel(&game, &root, 100, &Gumbel::default());
+
+        let mut model = Exact { game, scale: 1.0 };
+        let result =
+            ModelMcts::new().search_gumbel(&mut model, &root, &ALL, 100, &Gumbel::default());
+
+        assert_eq!(counts(&result.root), counts(&expected.root), "seed {seed}");
+        let best = result.best.map(|a| u64::try_from(a).expect("small"));
+        assert_eq!(best, expected.best, "seed {seed}");
+        let (ours, theirs) = (
+            result.improved.expect("set"),
+            expected.improved.expect("set"),
+        );
+        for (a, b) in ours.iter().zip(&theirs) {
+            assert!((a - b).abs() < 1e-9, "seed {seed}: {ours:?} vs {theirs:?}");
+        }
+    }
+}
+
+/// Without legal actions, a Gumbel search returns at once.
+#[test]
+fn gumbel_without_actions_returns_at_once() {
+    let mut model = Exact {
+        game: Uniform { depth: 3 },
+        scale: 1.0,
+    };
+    let result = ModelMcts::new().search_gumbel(&mut model, &(1, 0), &[], 10, &Gumbel::default());
+    assert_eq!(result.best, None);
+    assert_eq!(result.improved, None);
+}
+
+/// Batches of one leaf search exactly as one leaf at a time.
+#[test]
+fn batches_of_one_search_like_single_calls() {
+    for seed in 0..10 {
+        let root = (seed, 0);
+        let mut model = Exact {
+            game: Uniform { depth: 4 },
+            scale: 1.0,
+        };
+        let expected = ModelMcts::new().search(&mut model, &root, &ALL, simulations(150));
+        let result = ModelMcts::new().search_batched(&mut model, &root, &ALL, 1, simulations(150));
+        assert_eq!(result, expected, "seed {seed}");
+    }
+}
+
+/// A model that records the size of every batch it answers.
+struct Recording {
+    /// The model that answers.
+    inner: Exact,
+    /// The number of steps of each batch, in order.
+    batches: Vec<usize>,
+}
+
+impl Model for Recording {
+    type Observation = (u64, u32);
+    type State = (u64, u32);
+
+    fn actions(&self) -> usize {
+        self.inner.actions()
+    }
+
+    fn represent(&mut self, observation: &(u64, u32)) -> ((u64, u32), Prediction) {
+        self.inner.represent(observation)
+    }
+
+    fn dynamics(&mut self, state: &(u64, u32), action: usize) -> ((u64, u32), Step, Prediction) {
+        self.inner.dynamics(state, action)
+    }
+
+    fn dynamics_batch(
+        &mut self,
+        steps: &[(&(u64, u32), usize)],
+        out: &mut Vec<((u64, u32), Step, Prediction)>,
+    ) {
+        self.batches.push(steps.len());
+        out.extend(
+            steps
+                .iter()
+                .map(|&(state, action)| self.inner.dynamics(state, action)),
+        );
+    }
+}
+
+/// Larger batches still run exactly the budgeted simulations, in batches of up to eight,
+/// and virtual loss spreads them over several leaves.
+#[test]
+fn batches_run_the_budget_exactly() {
+    let mut model = Recording {
+        inner: Exact {
+            game: Uniform { depth: 6 },
+            scale: 1.0,
+        },
+        batches: Vec::new(),
+    };
+    let result = ModelMcts::new().search_batched(&mut model, &(5, 0), &ALL, 8, simulations(203));
+    assert_eq!(result.stats.simulations, 203);
+    assert_eq!(result.root.iter().map(|m| m.visits).sum::<u32>(), 203);
+    assert_eq!(model.batches.iter().sum::<usize>(), 203);
+    assert!(model.batches.iter().all(|&size| (1..=8).contains(&size)));
+    assert!(model.batches.iter().any(|&size| size > 1));
+}
+
+/// A chain has one leaf to expand at a time, so every batch ends at the first waiting leaf,
+/// and the search is the one without batches.
+#[test]
+fn waiting_leaves_end_a_batch() {
+    let expected = ModelMcts::new().search(&mut Chain, &(), &[0], simulations(20));
+    let result = ModelMcts::new().search_batched(&mut Chain, &(), &[0], 4, simulations(20));
+    assert_eq!(result, expected);
+}
+
+/// A model that answers no batch step.
+struct Silent;
+
+impl Model for Silent {
+    type Observation = ();
+    type State = ();
+
+    fn actions(&self) -> usize {
+        1
+    }
+
+    fn represent(&mut self, (): &()) -> ((), Prediction) {
+        ((), Prediction::new(vec![1.0], 0.0, Side::Max))
+    }
+
+    fn dynamics(&mut self, (): &(), _: usize) -> ((), Step, Prediction) {
+        (
+            (),
+            Step::new(0.0, 1.0),
+            Prediction::new(vec![1.0], 0.0, Side::Max),
+        )
+    }
+
+    fn dynamics_batch(&mut self, _: &[(&(), usize)], _: &mut Vec<((), Step, Prediction)>) {}
+}
+
+/// A batch call that drops answers is a model error.
+#[test]
+#[should_panic(expected = "answer every request once")]
+fn missing_batch_answers_panic() {
+    let _ = ModelMcts::new().search_batched(&mut Silent, &(), &[0], 2, simulations(2));
 }
 
 /// The `SplitMix64` finalizer: a bijective mix of all 64 bits.

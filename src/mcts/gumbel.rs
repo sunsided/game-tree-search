@@ -45,7 +45,7 @@ impl Default for Gumbel {
 
 impl Gumbel {
     /// Whether every scale and offset is finite and non-negative.
-    fn is_valid(&self) -> bool {
+    pub(super) fn is_valid(&self) -> bool {
         [self.scale, self.visit_offset, self.value_scale]
             .iter()
             .all(|value| value.is_finite() && *value >= 0.0)
@@ -157,8 +157,58 @@ impl<G: Rewarded, E: Evaluator<G>, S: super::Selection, R: Random> Mcts<G, E, S,
     }
 }
 
+/// What Gumbel selection reads from a search tree: the children of a node, their visits,
+/// priors and Q-values, and a node's own value, all for a given side. Both the tree of
+/// [`Mcts`] and that of [`ModelMcts`](super::ModelMcts) give it.
+pub(super) trait Halving {
+    /// The arena indices of `index`'s children.
+    fn children(&self, index: usize) -> core::ops::Range<usize>;
+
+    /// The simulations through `child`.
+    fn visits(&self, child: usize) -> u32;
+
+    /// `child`'s prior among its siblings.
+    fn prior(&self, child: usize) -> f64;
+
+    /// The mean Q-value of the visited `child` for `side`, who chooses at its parent; any
+    /// scale, as [`completed_q`] rescales it.
+    fn q(&self, child: usize, side: Side) -> f64;
+
+    /// `index`'s own evaluation for `side` on the scale of [`Halving::q`], once it has one.
+    fn own(&self, index: usize, side: Side) -> Option<f64>;
+
+    /// The side to choose at `index`; `None` where the game ends or before expansion.
+    fn side(&self, index: usize) -> Option<Side>;
+}
+
+impl<M: Clone> Halving for Tree<M> {
+    fn children(&self, index: usize) -> core::ops::Range<usize> {
+        Tree::children(self, index)
+    }
+
+    fn visits(&self, child: usize) -> u32 {
+        self.stats(child).visits
+    }
+
+    fn prior(&self, child: usize) -> f64 {
+        self.stats(child).prior
+    }
+
+    fn q(&self, child: usize, side: Side) -> f64 {
+        self.stats(child).mean_for(side)
+    }
+
+    fn own(&self, index: usize, side: Side) -> Option<f64> {
+        self.raw(index).map(|raw| for_side(raw, side))
+    }
+
+    fn side(&self, index: usize) -> Option<Side> {
+        Tree::side(self, index)
+    }
+}
+
 /// The root's Gumbel noise and normalised log priors, drawn once per search.
-struct Root {
+pub(super) struct Root {
     /// The noise of each root move, in move order.
     noise: Vec<f64>,
     /// Each root move's log prior minus the largest one.
@@ -167,7 +217,7 @@ struct Root {
 
 impl Root {
     /// Draws noise scaled by `scale` for the root moves of `tree` from `rng`.
-    fn new<M: Clone>(tree: &Tree<M>, scale: f64, rng: &mut impl Random) -> Self {
+    pub(super) fn new(tree: &impl Halving, scale: f64, rng: &mut impl Random) -> Self {
         let children = tree.children(0);
         let noise = children.clone().map(|_| scale * gumbel(rng)).collect();
         let mut logits: Vec<f64> = children.map(|child| log_prior(tree, child)).collect();
@@ -181,16 +231,16 @@ impl Root {
 
     /// The root move to visit among those with `considered` visits, or with the most visits
     /// for `None`: the highest `g + log prior + σ(Q)`, ties going to the earliest.
-    fn choose<M: Clone>(
+    pub(super) fn choose(
         &self,
-        tree: &Tree<M>,
+        tree: &impl Halving,
         considered: Option<u32>,
         gumbel: &Gumbel,
         q: &mut Vec<f64>,
     ) -> Option<usize> {
         completed_q(tree, 0, gumbel, q);
         let children = tree.children(0);
-        let visits = |child: usize| tree.stats(child).visits;
+        let visits = |child: usize| tree.visits(child);
         let wanted = considered.unwrap_or_else(|| children.clone().map(visits).max().unwrap_or(0));
         let score =
             |offset: usize| (self.noise[offset] + self.logits[offset] + q[offset]).max(-1e9);
@@ -204,7 +254,12 @@ impl Root {
     }
 
     /// The improved policy over the root moves: `softmax(log prior + σ(Q))`.
-    fn improved<M: Clone>(&self, tree: &Tree<M>, gumbel: &Gumbel, q: &mut Vec<f64>) -> Vec<f64> {
+    pub(super) fn improved(
+        &self,
+        tree: &impl Halving,
+        gumbel: &Gumbel,
+        q: &mut Vec<f64>,
+    ) -> Vec<f64> {
         completed_q(tree, 0, gumbel, q);
         let mut policy: Vec<f64> = self
             .logits
@@ -221,8 +276,8 @@ impl Root {
 /// The child of `index`, below the root, whose visit share lags most behind the improved
 /// policy: the highest `π'(a) - N(a) / (1 + Σ N)`, ties going to the earliest; `None` where
 /// the game ends.
-fn choose_interior<M: Clone>(
-    tree: &Tree<M>,
+pub(super) fn choose_interior(
+    tree: &impl Halving,
     index: usize,
     gumbel: &Gumbel,
     q: &mut Vec<f64>,
@@ -236,40 +291,39 @@ fn choose_interior<M: Clone>(
     }
 
     softmax(q);
-    let total: u32 = children.clone().map(|child| tree.stats(child).visits).sum();
-    let share = |child: usize| f64::from(tree.stats(child).visits) / (1.0 + f64::from(total));
+    let total: u32 = children.clone().map(|child| tree.visits(child)).sum();
+    let share = |child: usize| f64::from(tree.visits(child)) / (1.0 + f64::from(total));
 
     argmax(children, |child| q[child - first] - share(child))
 }
 
 /// Writes `σ(completed Q)` of `index`'s children, for the side to move at `index`, into
-/// `out`: a visited child's mean reward, an unvisited one's the mixed value of `index`,
+/// `out`: a visited child's mean Q-value, an unvisited one's the mixed value of `index`,
 /// rescaled to `[0, 1]` over the children, then multiplied by
 /// `(visit_offset + most visits) * value_scale`.
-fn completed_q<M: Clone>(tree: &Tree<M>, index: usize, gumbel: &Gumbel, out: &mut Vec<f64>) {
+fn completed_q(tree: &impl Halving, index: usize, gumbel: &Gumbel, out: &mut Vec<f64>) {
     let side = tree.side(index).unwrap_or(Side::Max);
     let children = tree.children(index);
     let (mut visits, mut most, mut mass, mut weighted) = (0u32, 0u32, 0.0, 0.0);
     for child in children.clone() {
-        let stats = tree.stats(child);
-        visits = visits.saturating_add(stats.visits);
-        most = most.max(stats.visits);
-        if stats.visits > 0 {
-            let prior = stats.prior.max(f64::MIN_POSITIVE);
+        let count = tree.visits(child);
+        visits = visits.saturating_add(count);
+        most = most.max(count);
+        if count > 0 {
+            let prior = tree.prior(child).max(f64::MIN_POSITIVE);
             mass += prior;
-            weighted += prior * stats.mean_for(side);
+            weighted += prior * tree.q(child, side);
         }
     }
 
-    let own = tree.raw(index).map_or(0.5, |raw| for_side(raw, side));
+    let own = tree.own(index, side).unwrap_or(0.5);
     let visited = if mass > 0.0 { weighted / mass } else { 0.0 };
     let mixed = (own + f64::from(visits) * visited) / (f64::from(visits) + 1.0);
 
     out.clear();
     out.extend(children.map(|child| {
-        let stats = tree.stats(child);
-        if stats.visits > 0 {
-            stats.mean_for(side)
+        if tree.visits(child) > 0 {
+            tree.q(child, side)
         } else {
             mixed
         }
@@ -286,7 +340,7 @@ fn completed_q<M: Clone>(tree: &Tree<M>, index: usize, gumbel: &Gumbel, out: &mu
 /// The visit count sequential halving considers at each of `simulations` root simulations,
 /// for `considered` moves: every considered move once, then the better half more often,
 /// round by round, down to two moves (mctx's `get_sequence_of_considered_visits`).
-fn considered_visits(considered: usize, simulations: u32) -> Vec<u32> {
+pub(super) fn considered_visits(considered: usize, simulations: u32) -> Vec<u32> {
     let wanted = usize::try_from(simulations).unwrap_or(usize::MAX);
     if considered <= 1 {
         return (0..simulations).collect();
@@ -313,8 +367,8 @@ fn considered_visits(considered: usize, simulations: u32) -> Vec<u32> {
 }
 
 /// The log of `child`'s prior, floored at the smallest positive float.
-fn log_prior<M: Clone>(tree: &Tree<M>, child: usize) -> f64 {
-    libm::log(tree.stats(child).prior.max(f64::MIN_POSITIVE))
+fn log_prior(tree: &impl Halving, child: usize) -> f64 {
+    libm::log(tree.prior(child).max(f64::MIN_POSITIVE))
 }
 
 /// `reward`, [`Side::Max`]'s, as `side` sees it.

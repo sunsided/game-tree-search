@@ -4,6 +4,7 @@
 
 use alloc::vec::Vec;
 
+use super::super::gumbel::Halving;
 use super::super::policy::{NodeStats, Selection};
 use super::super::random::Random;
 use super::super::tree::normalize;
@@ -48,6 +49,9 @@ struct Node<H> {
     raw: f64,
     /// Actions from the root to the node.
     depth: u32,
+    /// Simulations through the node waiting for a batched model call; selection counts each
+    /// as a loss for the side choosing the node (virtual loss).
+    pending: u32,
 }
 
 impl<H> Node<H> {
@@ -68,6 +72,7 @@ impl<H> Node<H> {
             },
             raw: 0.0,
             depth,
+            pending: 0,
         }
     }
 
@@ -181,10 +186,20 @@ impl<H> Tree<H> {
         }
     }
 
+    /// The nodes the last selection passed through, from the root.
+    pub(super) fn path(&self) -> &[usize] {
+        &self.path
+    }
+
     /// The hidden state of the parent of the node the last selection ended at, with the
     /// action from it.
     pub(super) fn transition(&self) -> (&H, usize) {
-        let [.., parent, leaf] = self.path[..] else {
+        self.transition_of(&self.path)
+    }
+
+    /// The hidden state of the parent of the node `path` ends at, with the action from it.
+    pub(super) fn transition_of(&self, path: &[usize]) -> (&H, usize) {
+        let [.., parent, leaf] = path[..] else {
             unreachable!("a selection passes through the root and one child at least");
         };
         let hidden = self.nodes[parent].hidden.as_ref();
@@ -225,8 +240,16 @@ impl<H> Tree<H> {
     /// its path: each node adds the value from it on, and its parent sees
     /// `reward + discount * value`.
     pub(super) fn backup(&mut self, value: f64) {
+        let path = core::mem::take(&mut self.path);
+        self.backup_path(&path, value);
+        self.path = path;
+    }
+
+    /// Backs up `value`, the leaf value of `path` from [`Side::Max`]'s view, along `path`,
+    /// as [`Tree::backup`] does.
+    pub(super) fn backup_path(&mut self, path: &[usize], value: f64) {
         let mut value = value;
-        for &index in self.path.iter().rev() {
+        for &index in path.iter().rev() {
             let node = &mut self.nodes[index];
             node.stats.visits = node.stats.visits.saturating_add(1);
             node.stats.value += value;
@@ -236,14 +259,35 @@ impl<H> Tree<H> {
         self.stats.simulations += 1;
     }
 
+    /// Marks every node of `path` as waiting for one more model call, or one fewer.
+    pub(super) fn pend(&mut self, path: &[usize], waiting: bool) {
+        for &index in path {
+            let pending = &mut self.nodes[index].pending;
+            *pending = if waiting {
+                pending.saturating_add(1)
+            } else {
+                pending.saturating_sub(1)
+            };
+        }
+    }
+
+    /// Whether a simulation waits for the model call that expands `index`.
+    pub(super) fn is_pending(&self, index: usize) -> bool {
+        self.nodes[index].pending > 0
+    }
+
     /// The child of the expanded node `index` with the best score by `selection` for the
     /// side to choose there, ties going to the earliest, on Q-values mapped by `scale`.
     pub(super) fn choose(&self, index: usize, selection: &impl Selection, scale: Scale) -> usize {
         let node = &self.nodes[index];
         let (low, high) = self.range(index, scale);
+        let parent = NodeStats {
+            visits: node.stats.visits.saturating_add(node.pending),
+            ..node.stats
+        };
         let scored = self.children(index).map(|child| {
             let stats = self.normalized(child, node.to_play, (low, high), scale);
-            (child, selection.score(node.to_play, &node.stats, &stats))
+            (child, selection.score(node.to_play, &parent, &stats))
         });
         let best = scored.reduce(|best, next| if next.1 > best.1 { next } else { best });
 
@@ -266,7 +310,8 @@ impl<H> Tree<H> {
     }
 
     /// The statistics of `child` as selection for `side` sees them: its Q-values mapped
-    /// from `low..high` onto `0..1`, still summed from [`Side::Max`]'s view.
+    /// from `low..high` onto `0..1`, still summed from [`Side::Max`]'s view, and every
+    /// waiting simulation counted as a visit lost for `side` (virtual loss).
     ///
     /// Min-max scaling maps the chooser's worst value to `0`, as mctx does, so a spread
     /// below [`EPSILON`] reads as `0` for either side, not as `1` for [`Side::Min`].
@@ -284,9 +329,14 @@ impl<H> Tree<H> {
             (Scale::MinMax, Side::Min) => visits - (high * visits - node.q_sum()) / spread,
             _ => (node.q_sum() - low * visits) / spread,
         };
+        let lost = match side {
+            Side::Max => 0.0,
+            Side::Min => 1.0,
+        };
 
         NodeStats {
-            value,
+            visits: node.stats.visits.saturating_add(node.pending),
+            value: value + lost * f64::from(node.pending),
             ..node.stats
         }
     }
@@ -299,7 +349,7 @@ impl<H> Tree<H> {
     }
 
     /// The arena indices of `index`'s children.
-    fn children(&self, index: usize) -> core::ops::Range<usize> {
+    pub(super) fn children(&self, index: usize) -> core::ops::Range<usize> {
         let node = &self.nodes[index];
 
         node.first..node.first + node.children
@@ -315,7 +365,12 @@ impl<H> Tree<H> {
     /// The result of the search so far: the most visited root action, ties going to the
     /// earliest.
     pub(super) fn result(&self) -> MctsResult<usize> {
-        let best = self.most_visited(0);
+        self.result_from(self.most_visited(0))
+    }
+
+    /// The result of the search so far with `best`, a child of the root, as the action to
+    /// take and the start of the line.
+    pub(super) fn result_from(&self, best: Option<usize>) -> MctsResult<usize> {
         let root: Vec<_> = self
             .children(0)
             .map(|child| self.move_stats(child))
@@ -368,5 +423,44 @@ impl<H> Tree<H> {
         }
 
         line
+    }
+}
+
+impl<H> Halving for Tree<H> {
+    fn children(&self, index: usize) -> core::ops::Range<usize> {
+        Tree::children(self, index)
+    }
+
+    fn visits(&self, child: usize) -> u32 {
+        self.nodes[child].stats.visits
+    }
+
+    fn prior(&self, child: usize) -> f64 {
+        self.nodes[child].stats.prior
+    }
+
+    fn q(&self, child: usize, side: Side) -> f64 {
+        for_side(self.q_mean(child), side)
+    }
+
+    fn own(&self, index: usize, side: Side) -> Option<f64> {
+        let node = &self.nodes[index];
+
+        node.hidden.as_ref().map(|_| for_side(node.raw, side))
+    }
+
+    fn side(&self, index: usize) -> Option<Side> {
+        let node = &self.nodes[index];
+
+        node.hidden.as_ref().map(|_| node.to_play)
+    }
+}
+
+/// `value`, from [`Side::Max`]'s view, as `side` sees it: the same or negated. Gumbel
+/// selection rescales it, so any order-reversing map serves.
+const fn for_side(value: f64, side: Side) -> f64 {
+    match side {
+        Side::Max => value,
+        Side::Min => -value,
     }
 }
