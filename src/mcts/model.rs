@@ -2,6 +2,8 @@
 //! search plans with a model's hidden states, rewards and predictions instead of a game's
 //! rules.
 
+mod batch;
+mod gumbel;
 mod tree;
 
 use alloc::vec;
@@ -41,6 +43,24 @@ pub trait Model {
     /// The state that `action` leads to from `state`, with the transition's reward and
     /// discount and the new state's prediction.
     fn dynamics(&mut self, state: &Self::State, action: usize) -> (Self::State, Step, Prediction);
+
+    /// The answers to several [`Model::dynamics`] calls at once, appended to `out` in the
+    /// order of `steps`, which pairs each state with its action: one call per batch, as a
+    /// network on a GPU wants. See [`ModelMcts::search_batched`].
+    ///
+    /// The default calls [`Model::dynamics`] for each step. An override must append exactly
+    /// one answer per step.
+    fn dynamics_batch(
+        &mut self,
+        steps: &[(&Self::State, usize)],
+        out: &mut Vec<(Self::State, Step, Prediction)>,
+    ) {
+        out.extend(
+            steps
+                .iter()
+                .map(|&(state, action)| self.dynamics(state, action)),
+        );
+    }
 }
 
 /// What a model's prediction function says about a hidden state.
@@ -268,26 +288,35 @@ impl<M: Model, S: Selection, R: Random> ModelMcts<M, S, R> {
         legal: &[usize],
         mut budget: impl Budget<TreeStats>,
     ) -> MctsResult<usize> {
+        self.begin(model, observation, legal);
+        while self.tree.has_actions() && !budget.exhausted(&self.tree.stats) {
+            let (selection, scale) = (&self.selection, self.scale);
+            let leaf = self
+                .tree
+                .select(|tree, index| tree.choose(index, selection, scale));
+            self.expand_leaf(model, leaf);
+        }
+
+        self.tree.result()
+    }
+
+    /// Starts a search: checks `legal`, encodes `observation` as the root, and mixes in the
+    /// root noise, if any.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an action of `legal` is not below [`Model::actions`] or appears twice.
+    fn begin(&mut self, model: &mut M, observation: &M::Observation, legal: &[usize]) {
         check_legal(legal, model.actions());
         let (state, prediction) = model.represent(observation);
         self.tree.reset(state, &prediction, legal, model.actions());
         if let Some(noise) = self.noise {
             self.tree.noise_root(&noise, &mut self.rng);
         }
-
-        while self.tree.has_actions() && !budget.exhausted(&self.tree.stats) {
-            self.simulate(model);
-        }
-
-        self.tree.result()
     }
 
-    /// One simulation: select an untried action, ask the model, expand, back up.
-    fn simulate(&mut self, model: &mut M) {
-        let (selection, scale) = (&self.selection, self.scale);
-        let leaf = self
-            .tree
-            .select(|tree, index| tree.choose(index, selection, scale));
+    /// Ends a simulation at the selected `leaf`: asks the model, expands, backs up.
+    fn expand_leaf(&mut self, model: &mut M, leaf: usize) {
         let (state, action) = self.tree.transition();
         let (state, step, prediction) = model.dynamics(state, action);
         self.tree

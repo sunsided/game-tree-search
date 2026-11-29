@@ -3,7 +3,8 @@
 Design note for [#52](https://github.com/sunsided/game-tree-search/issues/52): how the
 crate's Monte Carlo tree search plans with a learned model, as MuZero and Stochastic MuZero
 do, instead of the game's own rules. [`ModelMcts`](../../src/mcts/model.rs) builds the
-MuZero part with PUCT; the sections below give its shape and what follows it.
+MuZero part, with PUCT, Gumbel root selection and batched model calls; the sections below
+give its shape and what follows it.
 
 The reference is DeepMind's mctx (Apache-2.0, © 2021 DeepMind Technologies Limited), whose
 `muzero_policy`, `gumbel_muzero_policy` and `stochastic_muzero_policy` implement the three
@@ -107,9 +108,12 @@ pub struct Step { pub reward: f64, pub discount: f64 }
 ```
 
 - It is `&mut self`, like `Evaluator`, so a model can keep scratch buffers or a device
-  handle. A batched variant mirrors `BatchEvaluator`: many `(state, action)` pairs in, as
-  many `(state, step, prediction)` triples out. That keeps the search from assuming one
-  synchronous model call per leaf.
+  handle. `Model::dynamics_batch` takes many `(state, action)` pairs and gives as many
+  `(state, step, prediction)` triples; its default calls `dynamics` for each.
+  `ModelMcts::search_batched` collects new leaves under virtual loss and expands them with
+  one such call, so the search does not assume one synchronous model call per leaf. A
+  selection that reaches a leaf already waiting ends the batch early, since that leaf has
+  no hidden state yet.
 - Actions are a fixed index range, as in mctx. Legal actions are a mask at the root only,
   given with the observation. The model is trusted below the root.
 - Values and rewards are on the model's scale and from Max's view. The mctx code read for
@@ -166,7 +170,9 @@ read for it. Building this would start there.
 
 1. The `Model` trait, `ModelMcts` with PUCT and the min-max normalisation, and the tests
    above.
-2. Gumbel root selection and batched dynamics on the same tree.
+2. Gumbel root selection and batched dynamics on the same tree. The Gumbel helpers read
+   either tree through one internal trait; on an exact model, `search_gumbel` matches
+   `Mcts::search_gumbel`.
 3. Stochastic MuZero's afterstates and chance nodes.
 
 ## Decisions

@@ -40,7 +40,10 @@
 //! [`ModelMcts`] plans with a learned [`Model`] instead of the game's rules, as `MuZero`
 //! does: a representation of the root, then dynamics that give each step's hidden state,
 //! [`Step`] reward and discount, and a [`Prediction`] of priors, value and the side to
-//! play. [`MuZeroPuct`] chooses among the children on Q-values normalised per node.
+//! play. [`MuZeroPuct`] chooses among the children on Q-values normalised per node;
+//! [`ModelMcts::search_gumbel`] chooses the root action by Gumbel halving instead, and
+//! [`ModelMcts::search_batched`] hands new leaves to [`Model::dynamics_batch`] several at a
+//! time.
 //!
 //! [`Game::noisy_moves`] turns on quiescence search: past the horizon, every search goes on
 //! through moves such as captures until the position is quiet.
