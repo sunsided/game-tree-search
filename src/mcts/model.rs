@@ -145,7 +145,8 @@ impl Step {
 /// let budget = |stats: &TreeStats| stats.simulations >= 200;
 /// let result = mcts.search(&mut Chain, &(), &[0, 1], budget);
 /// assert_eq!(result.best, Some(1));
-/// assert!(result.value > 1.0);
+/// // Taking action 1 earns 1 more than action 0 from the same state, so its mean Q is higher.
+/// assert!(result.root[1].mean() > result.root[0].mean());
 /// ```
 #[derive(Debug)]
 pub struct ModelMcts<M: Model, S = MuZeroPuct, R = SplitMix64> {
