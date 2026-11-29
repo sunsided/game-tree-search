@@ -562,7 +562,7 @@ impl<M: Clone> Tree<M> {
 
 /// Makes `priors` a probability per move for `moves` moves: scaled to sum to one, or
 /// uniform if they are missing, of another length, negative, not finite or all zero.
-fn normalize(priors: &mut Vec<f64>, moves: usize) {
+pub(super) fn normalize(priors: &mut Vec<f64>, moves: usize) {
     let total: f64 = priors.iter().sum();
     let valid = priors.len() == moves
         && total.is_finite()

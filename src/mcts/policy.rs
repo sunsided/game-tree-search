@@ -115,6 +115,52 @@ impl Selection for Puct {
     }
 }
 
+/// The PUCT rule of `MuZero` (Schrittwieser et al. 2020; mctx's `muzero_action_selection`):
+/// the child's mean for the side to move plus
+/// `sqrt(parent visits) * c * prior / (1 + child visits)`, where
+/// `c = c_init + ln((parent visits + c_base + 1) / c_base)` grows slowly with the visits.
+///
+/// An unvisited child scores `0` on value, the worst a mean in `[0, 1]` can be, as mctx
+/// fills it in with the minimum. So a move the priors rule out, with a prior of `0`, is never
+/// chosen over a visited move. This is the default of [`ModelMcts`](super::ModelMcts); it
+/// works with [`Mcts`](super::Mcts) too.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MuZeroPuct {
+    /// The exploration constant at few visits, finite and non-negative; `1.25` by default.
+    pub c_init: f64,
+    /// The parent visits at which exploration has grown by `ln 2`, finite and positive;
+    /// `19652` by default.
+    pub c_base: f64,
+}
+
+impl Default for MuZeroPuct {
+    fn default() -> Self {
+        Self {
+            c_init: 1.25,
+            c_base: 19652.0,
+        }
+    }
+}
+
+impl Selection for MuZeroPuct {
+    fn score(&self, side: Side, parent: &NodeStats, child: &NodeStats) -> f64 {
+        let visits = f64::from(parent.visits);
+        let c = self.c_init + libm::log((visits + self.c_base + 1.0) / self.c_base);
+        let exploration = libm::sqrt(visits) * c * child.prior / (1.0 + f64::from(child.visits));
+        let value = if child.visits == 0 {
+            0.0
+        } else {
+            child.mean_for(side)
+        };
+
+        value + exploration
+    }
+
+    fn unvisited_first(&self) -> bool {
+        false
+    }
+}
+
 /// What an [`Evaluator`] found out about a new leaf.
 ///
 /// Non-exhaustive: later evaluators may also return move priors.
@@ -308,7 +354,7 @@ impl<G: Rewarded> Evaluator<G> for StaticValue {
 /// Unit tests for the node means and UCT scores.
 #[cfg(test)]
 mod tests {
-    use super::{NodeStats, Selection, Uct};
+    use super::{MuZeroPuct, NodeStats, Selection, Uct};
     use crate::Side;
 
     /// Node statistics with `visits` and `value`.
@@ -341,5 +387,33 @@ mod tests {
         let gap =
             greedy.score(Side::Max, &parent, &rare) - greedy.score(Side::Max, &parent, &common);
         assert!(gap.abs() < 1e-12);
+    }
+
+    /// `MuZero`'s PUCT never prefers an unvisited move without prior to a visited one, even
+    /// a bad one, and lets priors pick among unvisited moves.
+    #[test]
+    fn muzero_puct_scores_unvisited_moves_by_prior_only() {
+        let rule = MuZeroPuct::default();
+        let parent = stats(10, 5.0);
+        let bad = stats(9, 0.0);
+        let ruled_out = NodeStats {
+            prior: 0.0,
+            ..stats(0, 0.0)
+        };
+        assert!(rule.score(Side::Max, &parent, &bad) >= rule.score(Side::Max, &parent, &ruled_out));
+        assert!(rule.score(Side::Min, &parent, &stats(9, 9.0)) > 0.0);
+
+        let likely = NodeStats {
+            prior: 0.9,
+            ..stats(0, 0.0)
+        };
+        let unlikely = NodeStats {
+            prior: 0.1,
+            ..stats(0, 0.0)
+        };
+        assert!(
+            rule.score(Side::Max, &parent, &likely) > rule.score(Side::Max, &parent, &unlikely)
+        );
+        assert!(!rule.unvisited_first());
     }
 }

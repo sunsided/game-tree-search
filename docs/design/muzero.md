@@ -1,9 +1,11 @@
 # Search over a learned model (MuZero)
 
-Design note for [#52](https://github.com/sunsided/game-tree-search/issues/52): what it would
-take for the crate's Monte Carlo tree search to plan with a learned model, as MuZero and
-Stochastic MuZero do, instead of the game's own rules. Nothing here is built yet; this note
-fixes the shape so that the first user with a network can start from it.
+Design note for [#52](https://github.com/sunsided/game-tree-search/issues/52): how the
+crate's Monte Carlo tree search plans with a learned model, as MuZero and Stochastic MuZero
+do, instead of the game's own rules. [`ModelMcts`](../../src/mcts/model.rs) builds the
+MuZero part, with PUCT, Gumbel root selection and batched model calls, and
+[`AfterstateMcts`](../../src/mcts/model/afterstate.rs) the Stochastic MuZero part. The
+sections below give their shape.
 
 The reference is DeepMind's mctx (Apache-2.0, © 2021 DeepMind Technologies Limited), whose
 `muzero_policy`, `gumbel_muzero_policy` and `stochastic_muzero_policy` implement the three
@@ -74,7 +76,7 @@ Stochastic MuZero splits each transition in two:
 - **Chance step.** `ChanceRecurrentFnOutput` maps an afterstate and a chance outcome to the
   next state, with `action_logits`, `value`, `reward` and `discount`.
 
-## Proposed shape
+## Shape
 
 ### A model trait beside `Game`
 
@@ -107,9 +109,12 @@ pub struct Step { pub reward: f64, pub discount: f64 }
 ```
 
 - It is `&mut self`, like `Evaluator`, so a model can keep scratch buffers or a device
-  handle. A batched variant mirrors `BatchEvaluator`: many `(state, action)` pairs in, as
-  many `(state, step, prediction)` triples out. That keeps the search from assuming one
-  synchronous model call per leaf.
+  handle. `Model::dynamics_batch` takes many `(state, action)` pairs and gives as many
+  `(state, step, prediction)` triples; its default calls `dynamics` for each.
+  `ModelMcts::search_batched` collects new leaves under virtual loss and expands them with
+  one such call, so the search does not assume one synchronous model call per leaf. A
+  selection that reaches a leaf already waiting ends the batch early, since that leaf has
+  no hidden state yet.
 - Actions are a fixed index range, as in mctx. Legal actions are a mask at the root only,
   given with the observation. The model is trusted below the root.
 - Values and rewards are on the model's scale and from Max's view. The mctx code read for
@@ -123,9 +128,15 @@ A `ModelMcts` next to `Mcts`, not a mode of it, because node storage differs: ea
 owns its hidden state, and each edge its reward and discount, instead of being replayed
 from the root. It reuses:
 
-- `Selection` with `Puct`, and `search_gumbel`'s halving, fed normalised Q-values. The
-  min-max normalisation of mctx's `qtransform_by_parent_and_siblings` maps them into the
-  `[0, 1]` that `NodeStats::mean_for` and the selection rules already expect.
+- `Selection`, and `search_gumbel`'s halving, fed normalised Q-values. The min-max
+  normalisation of mctx's `qtransform_by_parent_and_siblings` maps them into the `[0, 1]`
+  that `NodeStats::mean_for` and the selection rules already expect. Known bounds
+  (`with_value_bounds`) replace it where values have a fixed range, as MuZero does for
+  board games.
+- `MuZeroPuct`, mctx's `muzero_action_selection`, is the default rule. Like mctx, it gives
+  an unvisited child a value of 0, the minimum, so a move with a prior of 0 never takes
+  simulations from a visited one. `Puct` scores it at 0.5 instead, which suits `Mcts`,
+  whose nodes have legal moves only.
 - `RootNoise`, `MctsResult` (`policy`, `improved`, `sample`) and the `Random` sources.
 - The batched path's pending marks and virtual loss, for a batched model.
 
@@ -134,8 +145,9 @@ from the root. It reuses:
 ### Testing without a network
 
 - An exact model of a real game: the state is the game's position, `dynamics` plays the
-  move, the reward is the end-of-game reward and the discount is 1. `ModelMcts` must match
-  `Mcts` with `StaticValue` on that game, move for move, given the same priors.
+  move, the reward is 0, the discount is 1 and the value is the game's reward; a finished
+  game stays where it is. With bounds `[0, 1]`, `ModelMcts` matches `Mcts` with
+  `StaticValue` and the same priors and selection rule, move for move.
 - A one-player chain with rewards along the way and a discount below 1, whose discounted
   returns can be computed by hand, checks the backup formula above.
 - A model whose values are scaled by 1000 must choose the same moves, which checks the
@@ -144,10 +156,24 @@ from the root. It reuses:
 ## Stochastic MuZero
 
 The crate already has chance nodes for exact games (`Stochastic`, `expectimax`).
-Stochastic MuZero would add a second, afterstate level to `ModelMcts`: decision nodes
-select actions as above, and chance nodes choose an outcome by its `chance_logits`. This
-note does not settle how mctx's chance nodes choose an outcome, since that code was not
-read for it. Building this would start there.
+[`AfterstateMcts`](../../src/mcts/model/afterstate.rs) brings them to learned models with
+an `AfterstateModel`: `afterstate(state, action)` gives an afterstate with a
+`ChancePrediction` (a probability per outcome and a value), and `chance(afterstate,
+outcome)` gives the next state with its `Step` and `Prediction`. Its tree alternates the
+two kinds of nodes, on the same arena as `ModelMcts`, as in mctx's
+`stochastic_muzero_policy`:
+
+- The transition into an afterstate earns 0 with a discount of 1; the chance step carries
+  the reward and the discount.
+- A state chooses its action by the selection rule on normalised Q-values.
+- An afterstate takes the outcome most behind its probability, mctx's
+  `argmax(softmax(chance_logits) / (visits + 1))`, ties going to the earliest. There is no
+  sampling and no Q-value at chance nodes, so the visits follow the probabilities closely.
+- The search uses PUCT only. mctx has no Gumbel or batched variant of this policy.
+- `pv` alternates actions and outcomes.
+
+An exact model of a two-round betting game, Max and Min betting in turn, finds the bet that
+expectimax finds, with a Q-value near the expectimax value.
 
 ## Out of scope
 
@@ -155,13 +181,14 @@ read for it. Building this would start there.
   crate, as #5 planned, with an optional Burn or Candle backend.
 - Imperfect-information games, as before.
 
-## When to build it
+## Build order
 
-When someone brings a model to plan with: a trained network, or at least a toy one with a
-real training loop around it. Without one, the interface would be guessed. The first
-step would then be the `Model` trait, `ModelMcts` with PUCT and the min-max normalisation,
-and the exact-model test above. Gumbel and batching would come next, and Stochastic MuZero
-last.
+1. The `Model` trait, `ModelMcts` with PUCT and the min-max normalisation, and the tests
+   above.
+2. Gumbel root selection and batched dynamics on the same tree. The Gumbel helpers read
+   either tree through one internal trait; on an exact model, `search_gumbel` matches
+   `Mcts::search_gumbel`.
+3. Stochastic MuZero's afterstates and chance nodes in `AfterstateMcts`.
 
 ## Decisions
 
