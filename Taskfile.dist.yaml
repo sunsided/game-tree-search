@@ -5,6 +5,11 @@
 # Keep an existing Taskfile's file name (Taskfile.yml etc.); merge these tasks into it.
 version: '3'
 
+includes:
+  wasm:
+    taskfile: wasm/Taskfile.dist.yaml
+    dir: wasm
+
 vars:
   # Prefer cargo-nextest when installed; fall back to cargo test.
   NEXTEST:
@@ -68,6 +73,7 @@ tasks:
     desc: Format all Rust sources
     cmds:
       - cargo fmt --all
+      - task: wasm:fmt
 
   fmt:check:
     desc: Check formatting without modifying files
@@ -102,14 +108,14 @@ tasks:
   lint:separators:
     desc: Fail on `// ----` style separator comments (split the file into modules instead)
     cmds:
-      - "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
+      - "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.git '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
 
   lint:readme:
     desc: Fail on relative links or images in README files (crates.io needs absolute URLs)
     cmds:
       # `if` instead of `! a | b`: Task's shell does not negate pipelines like bash does.
       - |
-        if grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=.git --exclude-dir=review '(\]\(|src=")[^)"]*' . \
+        if grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=review '(\]\(|src=")[^)"]*' . \
           | grep -vE ':(\]\(|src=")(https?://|#|mailto:)'; then
           echo "use absolute URLs for these links: crates.io and docs.rs render READMEs outside GitHub"
           exit 1
@@ -227,9 +233,13 @@ tasks:
       - task: deny
       - task: msrv
       - task: build:no-std
+      - task: wasm:lint
+      - task: wasm:deny
+      - task: wasm:test
 
   clean:
     desc: Remove build output
     cmds:
       - cargo clean
+      - task: wasm:clean
       - rm -f lcov.info
