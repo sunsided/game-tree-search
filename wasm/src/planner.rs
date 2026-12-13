@@ -23,8 +23,12 @@ pub const GUMBEL: [&str; 5] = [
     "valueScale",
 ];
 
-/// The most simulations of a Gumbel search, which plans all of them in advance.
-const MAX_SIMULATIONS: u32 = 1_000_000;
+/// The most simulations of a Gumbel search. It cannot stop early, not even after an error.
+const MAX_SIMULATIONS: u32 = 100_000;
+
+/// The most simulations times root actions of a Gumbel search over a model, since every
+/// simulation looks at every root action. The search takes some seconds at this limit.
+pub const MAX_ROOT_WORK: usize = 100_000_000;
 
 /// The largest batch.
 const MAX_BATCH: u32 = 65_536;

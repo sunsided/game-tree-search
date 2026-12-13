@@ -4,9 +4,12 @@ use game_tree_search::{self as gts, Model, MuZeroPuct, Prediction, Side, Step};
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
+use crate::bridge::error;
 use crate::callback::{Callback, Failure, MAX_VALUE, array, describe, number_in, side, weights};
 use crate::fields::{Fields, TREE_LIMITS};
-use crate::planner::{GUMBEL, Last, SETTINGS, Settings, batch, gumbel, legal, value_bounds};
+use crate::planner::{
+    GUMBEL, Last, MAX_ROOT_WORK, SETTINGS, Settings, batch, gumbel, legal, value_bounds,
+};
 use crate::random::{AnyRandom, SplitMix64};
 use crate::selection::AnySelection;
 
@@ -313,6 +316,12 @@ impl ModelMcts {
         let options = Fields::new("options", options, &[&GUMBEL, &["legal"]])?;
         let legal = legal(&options, self.model.actions)?;
         let (simulations, gumbel) = gumbel(&options)?;
+        if legal.len().saturating_mul(simulations as usize) > MAX_ROOT_WORK {
+            return Err(error(&format!(
+                "invalid options: simulations times legal actions must be at most {MAX_ROOT_WORK}"
+            )));
+        }
+
         let result =
             self.inner
                 .search_gumbel(&mut self.model, observation, &legal, simulations, &gumbel);

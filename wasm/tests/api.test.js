@@ -202,6 +202,75 @@ test("the deepest searches fit on the stack", () => {
   }
 });
 
+test("a game without end throws in place and with chance", () => {
+  const climb = {
+    ...endless,
+    sideToMove: () => "max",
+    play: ({ n }) => ({ n: n + 1 }),
+    evaluate: ({ n }) => n,
+    noisyMoves: () => ["on"],
+    key: ({ n }) => n,
+    make: (position) => void position.n++,
+    unmake: (position) => void position.n--,
+  };
+  for (const algorithm of algorithms) {
+    for (const table of [undefined, { capacity: 64 }, { type: "map", capacity: 64 }]) {
+      for (const method of ["searchInPlace", "deepenInPlace"]) {
+        const position = { n: 0 };
+        const searcher = new gts.Searcher(climb, { algorithm, table });
+        assert.throws(() => searcher[method](position, 3), /noisyMoves still has moves 250 plies/);
+        assert.deepEqual(position, { n: 0 });
+      }
+    }
+  }
+
+  // Chance positions use up the depth as moves do.
+  const chance = { ...climb, outcomes: () => [["on", 1]] };
+  assert.equal(gts.expectimax(chance, { n: 0 }, 250).stats.maxPly, 250);
+  const mixed = { ...climb, outcomes: ({ n }) => (n % 2 ? [["on", 1]] : []) };
+  assert.throws(() => gts.expectimax(mixed, { n: 0 }, 250), /noisyMoves still has moves/);
+});
+
+test("extreme weights", () => {
+  const limits = { maxSimulations: 50 };
+  const model = (priors) => ({
+    actions: 2,
+    represent: () => ({ value: 0, priors }),
+    dynamics: () => ({ value: 0, priors }),
+  });
+  const chance = (probabilities) => ({
+    ...model(),
+    outcomes: 2,
+    afterstate: () => ({ value: 0, probabilities }),
+    chance: () => ({ value: 0 }),
+  });
+  const mcts = (list) =>
+    new gts.Mcts(nim, {
+      rootNoise: {},
+      selection: { type: "puct" },
+      evaluator: { evaluate: () => 0.5, priors: (_, moves) => list.slice(0, moves.length) },
+    });
+  for (const list of [[0, 0], [1e-320, 0], [1e100, 1e100]]) {
+    assert.ok(mcts(list).search(seven, limits).best);
+    assert.ok(mcts(list).searchGumbel(seven, { simulations: 50 }).best);
+    assert.ok(new gts.ModelMcts(model(list)).search(0, limits).best >= 0);
+    assert.ok(new gts.ModelMcts(model(list)).searchGumbel(0, { simulations: 50 }).best >= 0);
+    assert.ok(new gts.AfterstateMcts(chance(list)).search(0, limits).best >= 0);
+  }
+  for (const list of [[Infinity, 1], [1e308, 1e308]]) {
+    const message = /expected a number from 0.0 to 1e100/;
+    assert.throws(() => mcts(list).search(seven, limits), message);
+    assert.throws(() => new gts.ModelMcts(model(list)).search(0, limits), message);
+    assert.throws(() => new gts.AfterstateMcts(chance(list)).search(0, limits), message);
+  }
+
+  const searched = new gts.Mcts(nim);
+  searched.search(seven, limits);
+  for (const temperature of [-Infinity, -1, 1e-300, 1e300, Infinity]) {
+    assert.ok(searched.sample(temperature, new gts.SplitMix64(1)));
+  }
+});
+
 test("limits", () => {
   const start = performance.now();
   const wide = { ...endless, moves: () => [0, 1, 2], evaluate: (n) => n };
@@ -391,7 +460,7 @@ test("errors in the functions of a model", () => {
     assert.throws(() => run({ dynamics: () => ({ ...answer, ...changes }) }), message);
   }
 
-  // A long search with many actions must not go on after the error.
+  // A Gumbel search cannot stop early, so its limits must keep the rest short.
   let calls = 0;
   const wide = {
     actions: 1000,
@@ -399,9 +468,9 @@ test("errors in the functions of a model", () => {
     dynamics: () => (++calls === 3 ? fail() : { value: 0 }),
   };
   const start = performance.now();
-  assert.throws(() => new gts.ModelMcts(wide).searchGumbel(0, { simulations: 20000 }), isMine);
+  assert.throws(() => new gts.ModelMcts(wide).searchGumbel(0, { simulations: 100000 }), isMine);
   assert.equal(calls, 3);
-  assert.ok(performance.now() - start < 10000, "ends soon");
+  assert.ok(performance.now() - start < 30000, "ends soon");
   const early = { ...wide, represent: fail };
   assert.throws(() => new gts.ModelMcts(early).searchGumbel(0, { simulations: 50 }), isMine);
 
@@ -459,7 +528,8 @@ const wrongArguments = [
   [() => new gts.Mcts(nim).searchBatched(seven, { maxSimulations: 1, batch: 1 }), /evaluateBatch/],
   [() => new gts.Mcts(nim).searchBatched(seven, { maxSimulations: 1, batch: 0 }), /batch/],
   [() => new gts.Mcts(nim).searchGumbel(seven, {}), /missing field `simulations`/],
-  [() => new gts.Mcts(nim).searchGumbel(seven, { simulations: 1e7 }), /simulations/],
+  [() => new gts.Mcts(nim).searchGumbel(seven, { simulations: 1e6 }), /from 0 to 100000/],
+  [() => new gts.ModelMcts({ ...named.model, actions: 5000 }).searchGumbel(5, { simulations: 50000 }), /simulations times legal actions/],
   [() => new gts.Mcts(nim).searchGumbel(seven, { simulations: 1, considered: 0 }), /considered/],
   [() => new gts.Mcts(nim).searchGumbel(seven, { simulations: 1, scale: -1 }), /scale/],
   [() => new gts.Mcts(nim).searchGumbel(seven, { simulations: 1, visitOffset: NaN }), /visitOffset/],

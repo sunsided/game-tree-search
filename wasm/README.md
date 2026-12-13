@@ -155,8 +155,9 @@ one of your functions throws ends the search and arrives unchanged. Afterwards t
 - The parallel searches `deepen_shared`, `search_parallel` and `search_shared` are missing, since
   they need threads, and so are their tables.
 - Scores are always numbers, and tables are always one of the two of the crate.
-- The depth is at most 250, also with noisy moves. `searchGumbel` takes at most 1000000
-  simulations, and a model has at most 65536 actions.
+- The depth is at most 250, also with noisy moves. `searchGumbel` takes at most 100000
+  simulations, with a model also at most 100000000 simulations times legal actions. A model has
+  at most 65536 actions.
 - Values and rewards of a model are from -1e100 to 1e100, and discounts from -1 to 1.
 - Priors of a wrong length or with negative numbers throw an `Error`.
 

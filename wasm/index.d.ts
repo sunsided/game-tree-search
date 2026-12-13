@@ -404,7 +404,10 @@ export interface BatchOptions<P, M> extends TreeLimits {
 
 /** The options of a search with sequential halving. */
 export interface GumbelOptions {
-  /** The number of simulations, at most 1000000. */
+  /**
+   * The number of simulations, at most 100000. For a model, simulations times legal actions must
+   * be at most 100000000. The search cannot stop early: an error arrives only at its end.
+   */
   simulations: number;
   /** The most moves at the root to look at. Default: 16. */
   considered?: number;
