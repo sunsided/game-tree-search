@@ -1,0 +1,48 @@
+{
+  "name": "@sunsided/game-tree-search",
+  "version": "0.0.0",
+  "description": "Game-tree search for computer opponents: minimax, alpha-beta, principal variation search, MTD(f), iterative deepening, expectimax and Monte Carlo tree search, in WebAssembly",
+  "keywords": [
+    "minimax",
+    "alpha-beta",
+    "mcts",
+    "game-tree",
+    "game-ai",
+    "wasm"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "author": "Markus Mayer",
+  "homepage": "https://github.com/sunsided/game-tree-search/tree/main/wasm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sunsided/game-tree-search.git",
+    "directory": "wasm"
+  },
+  "bugs": "https://github.com/sunsided/game-tree-search/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": [
+    "./index.js",
+    "./pkg/*.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "pkg/game_tree_search_wasm.js",
+    "pkg/module.js",
+    "LICENSE-APACHE",
+    "LICENSE-MIT"
+  ],
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

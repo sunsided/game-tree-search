@@ -161,6 +161,13 @@ where
 Every feature combination except `parallel` stays `no_std`; `parallel` needs `std` for its
 threads.
 
+## JavaScript and TypeScript
+
+The directory [`wasm`](https://github.com/sunsided/game-tree-search/tree/main/wasm#readme) has
+bindings for browsers and Node: every search, compiled to WebAssembly, with TypeScript
+declarations. They are on npm as
+[`@sunsided/game-tree-search`](https://www.npmjs.com/package/@sunsided/game-tree-search).
+
 ## Minimum supported Rust version
 
 Rust 1.85 (edition 2024). The MSRV applies to the library; tests may need a newer
