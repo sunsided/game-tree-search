@@ -4,7 +4,7 @@
 
 use game_tree_search::{
     Algorithm, Bound, Deepening, Game, Hashed, PackedTable, SearchResult, Searcher, SharedTable,
-    Side, SlotTable, Stats, Window, deepen_shared, deepen_shared_with, minimax,
+    Side, SlotTable, Stats, Window, deepen, deepen_shared, deepen_shared_with, minimax,
 };
 
 use crate::algorithms::ALGORITHMS;
@@ -309,7 +309,8 @@ fn the_main_threads_hook_ends_shared_deepening() {
         if !result.proven {
             assert_eq!(result.depth, 3, "seed {seed}");
         }
-        let reference = minimax(&game, &seed, result.depth).score;
+        // A helper can prove the score at a depth far too deep for `minimax`.
+        let reference = deepen(&game, &seed, result.depth, unlimited).score;
         assert_eq!(
             (result.score, result.bound),
             (reference, Bound::Exact),
@@ -330,7 +331,7 @@ fn the_main_threads_hook_ends_shared_deepening() {
             unlimited,
             narrow,
         );
-        let reference = minimax(&game, &seed, result.depth).score;
+        let reference = deepen(&game, &seed, result.depth, unlimited).score;
         assert_eq!(
             (result.score, result.bound),
             (reference, Bound::Exact),
