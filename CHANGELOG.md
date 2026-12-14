@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7](https://github.com/sunsided/game-tree-search/compare/v0.2.6...v0.2.7) - 2026-12-14
+
+### Changed
+
+- Check shared deepening against a pruned search ([#75](https://github.com/sunsided/game-tree-search/pull/75))
+- Check shared deepening against a pruned search
+
 ## [0.2.6](https://github.com/sunsided/game-tree-search/compare/v0.2.5...v0.2.6) - 2026-12-14
 
 ### Added
