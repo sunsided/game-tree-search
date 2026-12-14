@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/sunsided/game-tree-search/compare/v0.2.5...v0.2.6) - 2026-12-14
+
+### Added
+
+- JavaScript and TypeScript bindings on npm as
+  [`@sunsided/game-tree-search`](https://www.npmjs.com/package/@sunsided/game-tree-search):
+  every search except the threaded ones, compiled to WebAssembly for browsers and Node. A
+  game is an object with callbacks, and the results equal those of this crate. The package
+  has the version of the crate. The Rust library itself does not change
+
 ## [0.2.5](https://github.com/sunsided/game-tree-search/compare/v0.2.4...v0.2.5) - 2026-11-29
 
 ### Changed
