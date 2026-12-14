@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/sunsided/game-tree-search/compare/v0.2.5...v0.2.6) - 2026-12-14
+
+### Changed
+
+- Limit the work of Gumbel searches in the npm package
+- Publish the searches as an npm package
+
 ## [0.2.5](https://github.com/sunsided/game-tree-search/compare/v0.2.4...v0.2.5) - 2026-11-29
 
 ### Changed
