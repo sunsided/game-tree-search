@@ -11,6 +11,8 @@
 Adversarial game-tree search in Rust for computer opponents in board, card and turn-based
 games: choosing a move when an opponent chooses the next one.
 
+Part of the [planning and search crates](https://planningandsearch.rs/); see also this crate's [overview page](https://planningandsearch.rs/crates/game-tree-search/).
+
 ## Who this is for
 
 - **Game developers writing a computer opponent** for a two-sided, turn-based game: board
