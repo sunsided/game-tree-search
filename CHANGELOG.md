@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8](https://github.com/sunsided/game-tree-search/compare/v0.2.7...v0.2.8) - 2026-12-29
+
+### Changed
+
+- bump typescript from 7.0.2 to 7.1.2 in /wasm in the npm-minor-patch group ([#78](https://github.com/sunsided/game-tree-search/pull/78))
+- Link the crate to its page on the planning and search site
+
 ## [0.2.7](https://github.com/sunsided/game-tree-search/compare/v0.2.6...v0.2.7) - 2026-12-14
 
 ### Changed
